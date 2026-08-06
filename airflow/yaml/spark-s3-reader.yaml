@@ -1,0 +1,78 @@
+apiVersion: "sparkoperator.k8s.io/v1beta2"
+kind: SparkApplication
+metadata:
+  # 기존 ceph-s3-reader → spark-s3-reader 로 변경
+  # DAG: spark_s3_daily_job_v2.4 (5분 주기, max_active_runs=1)
+  name: spark-s3-reader
+  namespace: airflow
+spec:
+  type: Python
+  mode: cluster
+  sparkVersion: "3.5.1"
+  image: "harbor.local/library/spark-streaming-custom:3.5.1-v5"
+  mainApplicationFile: "local:///opt/airflow/dags/scripts/filter_review.py"
+  arguments:
+    - "--start_date"
+    - "{{ data_interval_start.in_timezone('Asia/Seoul').strftime('%Y-%m-%d %H:%M:%S') }}"
+    - "--end_date"
+    - "{{ data_interval_end.in_timezone('Asia/Seoul').strftime('%Y-%m-%d %H:%M:%S') }}"
+    - "--interval_minutes"
+    - "{{ params.interval_min }}"
+  timeToLiveSeconds: 300
+  restartPolicy:
+    type: Never
+
+  sparkConf:
+    # --- Delta Lake ---
+    "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension"
+    "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog"
+
+    # --- Ceph/S3 ---
+    "spark.hadoop.fs.s3a.impl": "org.apache.hadoop.fs.s3a.S3AFileSystem"
+    "spark.hadoop.fs.s3a.endpoint": "http://rook-ceph-rgw-ceph-store.rook-ceph.svc:80"
+    "spark.hadoop.fs.s3a.access.key": "QI6AB6941SDVTBTTAIWP"
+    "spark.hadoop.fs.s3a.secret.key": "Ip0vzBa9W1U1ROoWInYkA61TacQzoUuchzst54Jn"
+    "spark.hadoop.fs.s3a.path.style.access": "true"
+    "spark.hadoop.fs.s3a.connection.ssl.enabled": "false"
+    "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider"
+    "spark.hadoop.fs.s3a.metadatastore.impl": "org.apache.hadoop.fs.s3a.s3guard.NullMetadataStore"
+    "spark.hadoop.fs.s3a.multipart.size": "104857600"
+    "spark.hadoop.fs.s3a.fast.upload": "true"
+    "spark.hadoop.fs.s3a.fast.upload.buffer": "bytebuffer"
+
+    # --- 볼륨 마운트 ---
+    "spark.kubernetes.driver.volumes.persistentVolumeClaim.airflow-dags-vol.options.claimName": "airflow-helm-dags"
+    "spark.kubernetes.driver.volumes.persistentVolumeClaim.airflow-dags-vol.mount.path": "/opt/airflow/dags"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.airflow-dags-vol.options.claimName": "airflow-helm-dags"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.airflow-dags-vol.mount.path": "/opt/airflow/dags"
+
+    # --- 이벤트 로그 ---
+    "spark.eventLog.enabled": "true"
+    "spark.eventLog.dir": "s3a://spark-event-logs/"
+    "spark.eventLog.compress": "false"
+
+    # -------------------------------------------------------
+    # DynamicAllocation — Executor 오토스케일링
+    # 이 잡은 5분 주기 단일 실행이므로 maxExecutors를 보수적으로 설정
+    # shuffle 집계가 많은 경우 shuffleTracking으로 인해
+    # idleTimeout이 지나도 Executor가 회수 안 될 수 있음 (정상 동작)
+    # -------------------------------------------------------
+    "spark.dynamicAllocation.enabled": "true"
+    "spark.dynamicAllocation.shuffleTracking.enabled": "true"
+    "spark.dynamicAllocation.minExecutors": "1"
+    "spark.dynamicAllocation.maxExecutors": "3"
+    "spark.dynamicAllocation.initialExecutors": "1"
+    "spark.dynamicAllocation.executorIdleTimeout": "60s"
+    "spark.dynamicAllocation.schedulerBacklogTimeout": "10s"
+
+  driver:
+    cores: 1
+    memory: "1024m"
+    serviceAccount: airflow-helm-worker
+    labels:
+      version: "3.5.1"
+
+  executor:
+    cores: 1
+    instances: 1      # DynamicAllocation이 override하지만 명시적으로 유지
+    memory: "1024m"

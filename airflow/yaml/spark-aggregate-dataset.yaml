@@ -1,0 +1,74 @@
+apiVersion: "sparkoperator.k8s.io/v1beta2"
+kind: SparkApplication
+metadata:
+  # 기존 ceph-s3-reader → spark-aggregate-dataset 로 변경
+  # DAG: aggregate_dataset_column (API trigger, max_active_runs=10)
+  name: spark-aggregate-dataset
+  namespace: airflow
+spec:
+  type: Python
+  mode: cluster
+  sparkVersion: "3.5.1"
+  image: "harbor.local/library/spark-streaming-custom:3.5.1-v5"
+  mainApplicationFile: "local:///opt/airflow/dags/scripts/aggregate_dataset.py"
+  arguments:
+    - "--file-id"
+    - "{{ dag_run.conf['file_id'] }}"
+  timeToLiveSeconds: 300
+  restartPolicy:
+    type: Never
+
+  sparkConf:
+    # --- Delta Lake ---
+    "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension"
+    "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog"
+
+    # --- Ceph/S3 ---
+    "spark.hadoop.fs.s3a.impl": "org.apache.hadoop.fs.s3a.S3AFileSystem"
+    "spark.hadoop.fs.s3a.endpoint": "http://rook-ceph-rgw-ceph-store.rook-ceph.svc:80"
+    "spark.hadoop.fs.s3a.access.key": "QI6AB6941SDVTBTTAIWP"
+    "spark.hadoop.fs.s3a.secret.key": "Ip0vzBa9W1U1ROoWInYkA61TacQzoUuchzst54Jn"
+    "spark.hadoop.fs.s3a.path.style.access": "true"
+    "spark.hadoop.fs.s3a.connection.ssl.enabled": "false"
+    "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider"
+    "spark.hadoop.fs.s3a.metadatastore.impl": "org.apache.hadoop.fs.s3a.s3guard.NullMetadataStore"
+    "spark.hadoop.fs.s3a.multipart.size": "104857600"
+    "spark.hadoop.fs.s3a.fast.upload": "true"
+    "spark.hadoop.fs.s3a.fast.upload.buffer": "bytebuffer"
+
+    # --- 볼륨 마운트 ---
+    "spark.kubernetes.driver.volumes.persistentVolumeClaim.airflow-dags-vol.options.claimName": "airflow-helm-dags"
+    "spark.kubernetes.driver.volumes.persistentVolumeClaim.airflow-dags-vol.mount.path": "/opt/airflow/dags"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.airflow-dags-vol.options.claimName": "airflow-helm-dags"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.airflow-dags-vol.mount.path": "/opt/airflow/dags"
+
+    # --- 이벤트 로그 ---
+    "spark.eventLog.enabled": "true"
+    "spark.eventLog.dir": "s3a://spark-event-logs/"
+    "spark.eventLog.compress": "false"
+
+    # -------------------------------------------------------
+    # DynamicAllocation — Executor 오토스케일링
+    # 이 잡은 API trigger로 최대 10개 동시 실행 가능
+    # 동시 실행 수가 많으므로 maxExecutors를 낮게 유지해
+    # 노드 리소스 고갈 방지 (10 runs × 2 executors = 20 executor pods 상한)
+    # -------------------------------------------------------
+    "spark.dynamicAllocation.enabled": "true"
+    "spark.dynamicAllocation.shuffleTracking.enabled": "true"
+    "spark.dynamicAllocation.minExecutors": "1"
+    "spark.dynamicAllocation.maxExecutors": "2"   # 동시 실행 10개 × 2 = 최대 20 executor pods
+    "spark.dynamicAllocation.initialExecutors": "1"
+    "spark.dynamicAllocation.executorIdleTimeout": "60s"
+    "spark.dynamicAllocation.schedulerBacklogTimeout": "10s"
+
+  driver:
+    cores: 1
+    memory: "1024m"
+    serviceAccount: airflow-helm-worker
+    labels:
+      version: "3.5.1"
+
+  executor:
+    cores: 1
+    instances: 1      # DynamicAllocation이 override하지만 명시적으로 유지
+    memory: "1024m"

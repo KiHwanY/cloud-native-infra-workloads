@@ -1,0 +1,67 @@
+apiVersion: "sparkoperator.k8s.io/v1beta2"
+kind: SparkApplication
+metadata:
+  name: spark-s3-optimizer
+  namespace: airflow
+spec:
+  type: Python
+  mode: cluster
+  sparkVersion: "3.5.1"
+  image: "harbor.local/library/spark-streaming-custom:3.5.1-v5-boto3"
+  mainApplicationFile: "local:///opt/airflow/dags/scripts/s3_optimizer.py"
+  timeToLiveSeconds: 300
+  restartPolicy:
+    type: Never
+  sparkConf:
+    # --- Delta Lake ---
+    "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension"
+    "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog"
+    # --- Ceph/S3 ---
+    "spark.hadoop.fs.s3a.impl": "org.apache.hadoop.fs.s3a.S3AFileSystem"
+    "spark.hadoop.fs.s3a.endpoint": "http://rook-ceph-rgw-ceph-store.rook-ceph.svc:80"
+    "spark.hadoop.fs.s3a.access.key": "QI6AB6941SDVTBTTAIWP"
+    "spark.hadoop.fs.s3a.secret.key": "Ip0vzBa9W1U1ROoWInYkA61TacQzoUuchzst54Jn"
+    "spark.hadoop.fs.s3a.path.style.access": "true"
+    "spark.hadoop.fs.s3a.connection.ssl.enabled": "false"
+    "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider"
+    "spark.hadoop.fs.s3a.metadatastore.impl": "org.apache.hadoop.fs.s3a.s3guard.NullMetadataStore"
+    "spark.hadoop.fs.s3a.multipart.size": "104857600"
+    "spark.hadoop.fs.s3a.fast.upload": "true"
+    # disk 버퍼: 업로드 블록을 오프힙(native) 대신 로컬 디스크에 버퍼링 → 컨테이너 메모리 압력 대폭 감소
+    "spark.hadoop.fs.s3a.fast.upload.buffer": "disk"
+    # --- 다수 소형 파일 읽기 최적화 (event log 파일이 잘게 쪼개져 있을 때 태스크 폭증 완화) ---
+    "spark.sql.files.maxPartitionBytes": "134217728"   # 128MB
+    "spark.sql.files.openCostInBytes": "8388608"        # 8MB (작은 파일 묶기)
+    # --- 이벤트 로그 (optimizer_logs 디렉터리로 분리) ---
+    "spark.eventLog.enabled": "true"
+    "spark.eventLog.dir": "s3a://spark-event-logs/optimizer_logs/"
+    "spark.eventLog.compress": "false"
+    # --- 볼륨 마운트 ---
+    "spark.kubernetes.driver.volumes.persistentVolumeClaim.airflow-dags-vol.options.claimName": "airflow-helm-dags"
+    "spark.kubernetes.driver.volumes.persistentVolumeClaim.airflow-dags-vol.mount.path": "/opt/airflow/dags"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.airflow-dags-vol.options.claimName": "airflow-helm-dags"
+    "spark.kubernetes.executor.volumes.persistentVolumeClaim.airflow-dags-vol.mount.path": "/opt/airflow/dags"
+    # --- DynamicAllocation ---
+    # 실제 executor 상한은 maxExecutors가 결정. 병렬 읽기 이득을 위해 3으로 상향.
+    "spark.dynamicAllocation.enabled": "true"
+    "spark.dynamicAllocation.shuffleTracking.enabled": "true"
+    "spark.dynamicAllocation.minExecutors": "1"
+    "spark.dynamicAllocation.maxExecutors": "3"
+    "spark.dynamicAllocation.initialExecutors": "1"
+    "spark.dynamicAllocation.executorIdleTimeout": "60s"
+    "spark.dynamicAllocation.schedulerBacklogTimeout": "10s"
+  driver:
+    cores: 1
+    memory: "1024m"
+    # 드라이버는 이제 파일 '목록'만 다루므로 힙은 1024m로 충분.
+    # persist/count 액션 및 안전 마진을 위해 overhead만 명시.
+    memoryOverhead: "512m"
+    serviceAccount: airflow-helm-worker
+    labels:
+      version: "3.5.1"
+  executor:
+    cores: 1
+    # 실제 읽기·파싱·Delta write 부하가 executor로 이동했으므로 상향.
+    memory: "2048m"
+    memoryOverhead: "512m"
+    instances: 2
