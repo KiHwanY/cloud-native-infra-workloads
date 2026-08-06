@@ -1,3 +1,4 @@
+# git-sync 반영 테스트
 from datetime import datetime, timedelta
 from airflow import DAG
 from airflow.operators.bash import BashOperator
