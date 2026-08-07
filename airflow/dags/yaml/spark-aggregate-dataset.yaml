@@ -10,7 +10,7 @@ spec:
   mode: cluster
   sparkVersion: "3.5.1"
   image: "harbor.local/library/spark-streaming-custom:3.5.1-v5"
-  mainApplicationFile: "local:///opt/airflow/dags/scripts/aggregate_dataset.py"
+  mainApplicationFile: "local:///opt/airflow/dags/repo/airflow/dags/scripts/aggregate_dataset.py"
   arguments:
     - "--file-id"
     - "{{ dag_run.conf['file_id'] }}"
