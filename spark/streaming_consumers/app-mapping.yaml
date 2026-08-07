@@ -1,0 +1,3 @@
+weather_tier_consumer.py:
+  app_name: weather-streaming-driver
+  manifest: services/spark/manifests/streaming/22_spark-weather-streaming-driver.yaml
