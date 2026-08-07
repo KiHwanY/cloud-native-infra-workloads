@@ -10,7 +10,7 @@ spec:
   mode: cluster
   sparkVersion: "3.5.1"
   image: "harbor.local/library/spark-streaming-custom:3.5.1-v5"
-  mainApplicationFile: "local:///opt/airflow/dags/scripts/filter_review.py"
+  mainApplicationFile: "local:///opt/airflow/dags/repo/airflow/dags/scripts/filter_review.py"
   arguments:
     - "--start_date"
     - "{{ data_interval_start.in_timezone('Asia/Seoul').strftime('%Y-%m-%d %H:%M:%S') }}"
