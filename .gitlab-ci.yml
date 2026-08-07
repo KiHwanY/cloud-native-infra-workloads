@@ -3,7 +3,7 @@ stages:
 
 deploy-streaming-consumers:
   stage: deploy
-  image: bitnami/kubectl:latest
+  image: harbor.local/library/spark-ci-deployer:1.0.0
   tags:
     - shell-docker
   rules:
@@ -13,7 +13,6 @@ deploy-streaming-consumers:
   script:
     - echo "$KUBE_CONFIG" | base64 -d > /tmp/kubeconfig
     - export KUBECONFIG=/tmp/kubeconfig
-    - apt-get update -qq && apt-get install -y -qq yq git > /dev/null 2>&1 || true
     - git clone --depth 1 "http://${GIT_USERNAME}:${GIT_PASSWORD}@192.168.2.8:37000/eluna/data-platform.git" /tmp/manifests-repo
     - |
       CHANGED_FILES=$(git diff --name-only "$CI_COMMIT_BEFORE_SHA" "$CI_COMMIT_SHA" -- spark/streaming_consumers/*.py || true)
