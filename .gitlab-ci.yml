@@ -1,0 +1,45 @@
+stages:
+  - deploy
+
+deploy-streaming-consumers:
+  stage: deploy
+  image: bitnami/kubectl:latest
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes:
+        - spark/streaming_consumers/*.py
+  script:
+    - echo "$KUBE_CONFIG" | base64 -d > /tmp/kubeconfig
+    - export KUBECONFIG=/tmp/kubeconfig
+    - apt-get update -qq && apt-get install -y -qq yq git > /dev/null 2>&1 || true
+
+    - git clone --depth 1 "http://${GIT_USERNAME}:${GIT_PASSWORD}@192.168.2.8:37000/eluna/data-platform.git" /tmp/manifests-repo
+
+    - |
+      CHANGED_FILES=$(git diff --name-only "$CI_COMMIT_BEFORE_SHA" "$CI_COMMIT_SHA" -- spark/streaming_consumers/*.py || true)
+      [ -z "$CHANGED_FILES" ] && echo "변경 없음" && exit 0
+
+      for FILE in $CHANGED_FILES; do
+        [ ! -f "$FILE" ] && echo "삭제 감지: $FILE, 수동 확인 필요" && continue
+
+        FILENAME=$(basename "$FILE")
+        APP_NAME=$(yq ".\"$FILENAME\".app_name" spark/streaming_consumers/app-mapping.yaml)
+        MANIFEST_REL=$(yq ".\"$FILENAME\".manifest" spark/streaming_consumers/app-mapping.yaml)
+
+        if [ "$APP_NAME" == "null" ] || [ -z "$APP_NAME" ]; then
+          echo "매핑 없음: $FILENAME, 건너뜀"
+          continue
+        fi
+
+        DRIVER_POD="${APP_NAME}-driver"
+        if ! kubectl get pod "$DRIVER_POD" -n spark > /dev/null 2>&1; then
+          echo "driver pod 없음: $DRIVER_POD, 건너뜀"
+          continue
+        fi
+
+        echo "변경 감지: $FILENAME → $APP_NAME 재기동"
+        kubectl cp "$FILE" "spark/${DRIVER_POD}:/opt/scripts/${FILENAME}" -c spark-kubernetes-driver
+        kubectl delete sparkapplication "$APP_NAME" -n spark --ignore-not-found=true
+        kubectl apply -f "/tmp/manifests-repo/${MANIFEST_REL}" -n spark
+        echo "$APP_NAME 재기동 완료"
+      done
