@@ -8,7 +8,7 @@ spec:
   mode: cluster
   sparkVersion: "3.5.1"
   image: "harbor.local/library/spark-streaming-custom:3.5.1-v5-boto3"
-  mainApplicationFile: "local:///opt/airflow/dags/scripts/s3_optimizer.py"
+  mainApplicationFile: "local:///opt/airflow/dags/repo/airflow/dags/scripts/s3_optimizer.py"
   timeToLiveSeconds: 300
   restartPolicy:
     type: Never
